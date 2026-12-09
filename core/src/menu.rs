@@ -2224,7 +2224,9 @@ fn paint(client_h: i32, title: String, lines: Vec<(bool, String, Tail, bool)>, s
                     SelectObject(dc, op);
                     DeleteObject(br);
                     DeleteObject(pen);
-                    label_end = l - s(10);
+                    let lw = s(34);
+                    text(if *on { tr("ON") } else { tr("OFF") }, rect(l - s(8) - lw, y, l - s(8), y + rh), if *on { C_TEXT } else { C_FAINT }, f_small, DT_RIGHT);
+                    label_end = l - s(14) - lw;
                 }
                 Tail::More(n) => {
                     text("\u{203a}", rect(right - s(16), y - s(2), right, y + rh - s(2)), C_SOFT, f_chev, DT_RIGHT);
