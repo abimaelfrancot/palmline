@@ -1616,6 +1616,19 @@ pub fn clear_slot(g: &Game, veh: u64, slot: u32) -> usize {
     .unwrap_or(0)
 }
 
+/// SET_VEHICLE_ALARM (this build's native database); the last argument is the on/off flag.
+const SET_VEHICLE_ALARM: u64 = 0xAF1B_44AD_E11A_2AB3;
+
+/// A car you spawn comes without its tracker and without its alarm: the tracker is a component
+/// item in the vehicle's list, the alarm a plain native. Returns what was done, for the log.
+pub fn no_tracker_no_alarm(g: &Game, veh: u64) -> String {
+    let trackers = clear_slot(g, veh, TRACKER_SLOT);
+    let alarm = crate::scriptthread::entity_cmd(g.base, veh, SET_VEHICLE_ALARM, &[0]).is_some();
+    let note = format!("no tracker ({trackers} removed), alarm {}", if alarm { "off" } else { "not switched off" });
+    log!("spawned car {veh:#x}: {note}");
+    note
+}
+
 pub fn set_paint(g: &Game, veh: u64, hash: Option<u32>) -> Option<u32> {
     respray(g, veh, 0x38, hash)
 }

@@ -31,3 +31,10 @@ Palmline is a modified version of worldsmith: **based on worldsmith by worldsmit
 file names, look, layout and set of options, and adds its own features. The original attribution
 above and the GPL-3.0-or-later licence apply to it unchanged. Files changed for Palmline say so in
 their second line.
+
+## Menu look
+
+The two-pane menu layout (sections down the left, rows on the right, the sunset hairline and the
+plum colours) follows the look of CptnTrainer by CptnMath
+(<https://github.com/CptnMathh/CptnTrainer>). It is drawn from scratch with Palmline's own drawing
+code; no CptnTrainer code is used. The menu shows this credit on screen.
