@@ -121,7 +121,7 @@ unsafe fn keyboard_inner(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     }
     unsafe { CallNextHookEx(std::ptr::null_mut(), code, wp, lp) }
 }
-const ROWS: usize = 16;
+const ROWS: usize = 12;
 const CLASS: &str = "palmline_menu";
 
 #[derive(Clone, Copy, PartialEq)]
@@ -711,7 +711,8 @@ pub(crate) fn spawn_entry(g: &Game, kind: Kind, name: &str, hash: u64, size: f32
         if let Some(v) = crate::spawn::spawn_vehicle_real(g, model, at, dir) {
             crate::nap(std::time::Duration::from_millis(1500));
             crate::spawn::vehicle_to_world(g, v, at, dir);
-            return format!("spawned {name} (drivable)");
+            crate::spawn::no_tracker_no_alarm(g, v);
+            return format!("spawned {name} (drivable, no tracker, no alarm)");
         }
     }
     let dir = if kind == Kind::Vehicle { [-f[1], f[0]] } else { [-f[0], -f[1]] };
@@ -1875,9 +1876,11 @@ fn row_view(l: String) -> (String, Tail) {
 static TOAST: Mutex<Option<(String, std::time::Instant)>> = Mutex::new(None);
 
 // Palmline palette ("Vice City"): pink header, light panel, white rows, teal for "on".
+// The menu's own chrome is the plum look drawn in `paint`; a theme only sets the accent (header).
 const HEADER: u32 = 0xd4537e;
 /// Menu colours: name, header, panel, footer, accent. The first is Palmline's own pink.
-pub(crate) const THEMES: [(&str, [u32; 4]); 5] = [
+pub(crate) const THEMES: [(&str, [u32; 4]); 6] = [
+    ("Plum", [0xc9528c, 0x1f1729, 0x442d53, 0xffb060]),
     ("Pink", [HEADER, PANEL, FOOT, TEAL]),
     ("Blue", [0x2f6fd6, 0xeaf1fb, 0xc5d8f6, 0xe0861a]),
     ("Purple", [0x7a4fd1, 0xf1ecfb, 0xdccdf5, 0x1d9e75]),
@@ -1902,21 +1905,19 @@ fn size_scale() -> f32 {
 }
 
 const PANEL: u32 = 0xfbeaf0;
+#[allow(dead_code)]
 const ROW: u32 = 0xffffff;
+#[allow(dead_code)]
 const INK: u32 = 0x4b1528;
 const DIM: u32 = 0x8a5a6e;
 const TEAL: u32 = 0x1d9e75;
+#[allow(dead_code)]
 const ON_INK: u32 = 0x0f6e56;
 const OFF_INK: u32 = 0x993556;
 const FOOT: u32 = 0xf4c0d1;
+#[allow(dead_code)]
 const FOOT_INK: u32 = 0x72243e;
 const NIGHT: u32 = 0x2a0e1c;
-// Layout at 1080p; render() scales these by the screen height.
-const HEAD: i32 = 64;
-const TABS: i32 = 34;
-const BAR: i32 = 36;
-const ROW_H: i32 = 42;
-
 type Frame = (i32, i32, Vec<u32>);
 
 /// A fingerprint of everything one menu frame shows, at one window height.
@@ -2021,18 +2022,49 @@ fn render_view(v: View, client_h: i32) -> Option<Frame> {
     }
 }
 
+// The two-pane look (dark plum chrome, the sections down the left, the rows on the right under a
+// sunset hairline) follows CptnTrainer by CptnMath (https://github.com/CptnMathh/CptnTrainer).
+// Drawn here from scratch with Palmline's own GDI code; no CptnTrainer code is used.
+const C_OUTER: u32 = 0x181221;
+const C_PANE: u32 = 0x1f1729;
+const C_SEL: u32 = 0x442d53;
+const C_LINE: u32 = 0x2d2334;
+const C_BUTTON: u32 = 0x362543;
+const C_TEXT: u32 = 0xfceef4;
+const C_SOFT: u32 = 0xb696ae;
+const C_FAINT: u32 = 0x78607c;
+const C_TRACK: u32 = 0x342540;
+const C_KNOB: u32 = 0x745c76;
+const C_PILL: u32 = 0x3c2b48;
+const C_HINT: u32 = 0xffb060;
+const C_SUNSET: u32 = 0xff7a59;
+const C_VIOLET: u32 = 0x8140cc;
+// Layout at 1080p, scaled like the rest.
+const C_SIDE: i32 = 214;
+const C_CONTENT: i32 = 486;
+const C_HEAD: i32 = 58;
+const C_ROW: i32 = 36;
+const C_TAB: i32 = 39;
+const C_HINT_LINES: i32 = 3;
+/// The sections' icons (Segoe MDL2 Assets, which every Windows 10 and 11 has), in TAB_NAMES order.
+const TAB_ICONS: [char; TOP] = ['\u{E945}', '\u{E77B}', '\u{E7C1}', '\u{E804}', '\u{E771}', '\u{E716}', '\u{E774}', '\u{EA18}', '\u{E707}', '\u{E8C7}', '\u{E736}', '\u{E722}', '\u{E713}'];
+
 #[allow(clippy::too_many_arguments)]
 fn paint(client_h: i32, title: String, lines: Vec<(bool, String, Tail, bool)>, sel: usize, total: usize, first: usize, win: usize, hint: &str, foot_keys: i32, toast: Option<String>, cur_tab: usize) -> Option<Frame> {
     unsafe {
         let k = (client_h as f32 / 1080.0).clamp(0.7, 2.5) * size_scale();
         let s = |v: i32| (v as f32 * k).round() as i32;
-        let pw = s(440);
-        let (band, head, bar, rh, foot, gap, toast_h) = (s(HEAD), s(HEAD) + s(TABS), s(BAR), s(ROW_H), s(56), s(10), s(46));
-        let hint_h = if hint.is_empty() { 0 } else { s(34) };
-        let rows_h = rh * (lines.len().max(1) as i32) + hint_h;
-        let list_h = rows_h - hint_h;
-        let panel_h = head + bar + rows_h + foot;
-        let (w, hh) = (pw, panel_h + gap + toast_h);
+        let (side, rh, head) = (s(C_SIDE), s(C_ROW), s(C_HEAD));
+        let w = side + s(C_CONTENT);
+        let list_top = head + s(3) + s(6);
+        let list_h = rh * win.max(1) as i32;
+        let arrows_top = list_top + list_h;
+        let sep = arrows_top + s(22);
+        let hint_top = sep + s(8);
+        let foot_top = hint_top + s(22) * C_HINT_LINES + s(6);
+        let panel_h = (foot_top + s(62)).max(head + s(C_TAB) * TOP as i32 + s(48));
+        let (gap, toast_h) = (s(10), s(46));
+        let hh = panel_h + gap + toast_h;
 
         let screen = GetDC(std::ptr::null_mut());
         let dc = CreateCompatibleDC(screen);
@@ -2051,50 +2083,52 @@ fn paint(client_h: i32, title: String, lines: Vec<(bool, String, Tail, bool)>, s
         }
         let old_bmp = SelectObject(dc, bmp);
         let px = std::slice::from_raw_parts_mut(bits as *mut u32, (w * hh) as usize);
-        let mut alpha: Vec<(RECT, u8)> = Vec::new();
         let rect = |l: i32, t: i32, r: i32, b: i32| RECT { left: l, top: t, right: r, bottom: b };
-        let fill = |px: &mut [u32], r: &RECT, c: u32, c2: u32| {
-            let span = (r.right - r.left).max(1) as f32;
-            for x in r.left.max(0)..r.right.min(w) {
-                let f = (x - r.left) as f32 / span;
-                let mix = |sh: u32| {
-                    let (a, b) = ((c >> sh) & 0xff, (c2 >> sh) & 0xff);
-                    ((a as f32 + (b as f32 - a as f32) * f) as u32) << sh
-                };
-                let col = mix(16) | mix(8) | mix(0);
-                for y in r.top.max(0)..r.bottom.min(hh) {
-                    px[(y * w + x) as usize] = col;
+        let mix = |c: u32, c2: u32, f: f32| {
+            let m = |sh: u32| {
+                let (a, b) = ((c >> sh) & 0xff, (c2 >> sh) & 0xff);
+                ((a as f32 + (b as f32 - a as f32) * f).round() as u32) << sh
+            };
+            m(16) | m(8) | m(0)
+        };
+        let fill = |px: &mut [u32], r: &RECT, c: u32| {
+            for y in r.top.max(0)..r.bottom.min(hh) {
+                for x in r.left.max(0)..r.right.min(w) {
+                    px[(y * w + x) as usize] = c;
                 }
             }
         };
-
-        fill(px, &rect(0, 0, w, band), header(), header());
-        fill(px, &rect(0, band, w, head), 0xf8dfe8, 0xf8dfe8);
-        fill(px, &rect(0, head, w, panel_h), theme()[1], theme()[1]);
-        fill(px, &rect(0, head + bar + rows_h, w, panel_h), theme()[2], theme()[2]);
-        alpha.push((rect(0, 0, w, panel_h), 255));
-        if total > win {
-            let track = rect(w - s(4), head + bar, w, head + bar + list_h);
-            let th = (list_h as usize * win / total).max(s(16) as usize) as i32;
-            let ty = head + bar + ((list_h - th) as usize * first / (total - win).max(1)) as i32;
-            fill(px, &track, 0xf0d3de, 0xf0d3de);
-            fill(px, &rect(w - s(4), ty, w, ty + th), header(), header());
+        fill(px, &rect(0, 0, side, panel_h), C_OUTER);
+        fill(px, &rect(side, 0, w, panel_h), C_PANE);
+        fill(px, &rect(side, 0, side + s(1).max(1), panel_h), C_LINE);
+        // The hairline under the title: sunset, the theme's colour, violet.
+        let (hl, hr) = (side + s(14), w - s(14));
+        for x in hl..hr {
+            let f = (x - hl) as f32 / (hr - hl).max(1) as f32;
+            let c = if f < 0.5 { mix(C_SUNSET, header(), f * 2.0) } else { mix(header(), C_VIOLET, f * 2.0 - 1.0) };
+            fill(px, &rect(x, head, x + 1, head + s(3).max(2)), c);
         }
+        fill(px, &rect(side + s(14), sep, w - s(14), sep + s(1).max(1)), C_LINE);
         if toast.is_some() {
             let rt = rect(0, panel_h + gap, w, hh);
-            fill(px, &rt, ROW, ROW);
-            alpha.push((rt, 245));
-            fill(px, &rect(0, panel_h + gap, s(5), hh), accent(), accent());
+            fill(px, &rt, C_PANE);
+            fill(px, &rect(0, panel_h + gap, s(5), hh), header());
         }
 
         let bgr = |c: u32| ((c & 0xff) << 16) | (c & 0xff00) | ((c >> 16) & 0xff);
-        let font = |size: i32, weight: i32, italic: bool, face: &'static str| { let face = if face == "Segoe UI" { crate::lang::font(face) } else { face }; CreateFontW(-s(size), 0, 0, 0, weight, italic as u32, 0, 0, DEFAULT_CHARSET as u32, 0, 0, CLEARTYPE_QUALITY as u32, 0, wide(face).as_ptr()) };
-        let f_title = font(30, 600, true, "Segoe UI Semibold");
-        let f_bar = font(15, 700, false, "Segoe UI");
-        let f_row = font(19, 600, false, "Segoe UI");
-        let f_small = font(13, 700, false, "Segoe UI");
-        let f_foot = font(14, 500, false, "Segoe UI");
-        let f_arrow = font(28, 600, false, "Segoe UI");
+        let font = |size: i32, weight: i32, face: &'static str| {
+            let face = if face == "Segoe UI" { crate::lang::font(face) } else { face };
+            CreateFontW(-s(size), 0, 0, 0, weight, 0, 0, 0, DEFAULT_CHARSET as u32, 0, 0, CLEARTYPE_QUALITY as u32, 0, wide(face).as_ptr())
+        };
+        let f_brand = font(21, 700, "Segoe UI");
+        let f_title = font(19, 700, "Segoe UI");
+        let f_row = font(19, 400, "Segoe UI");
+        let f_tab = font(19, 400, "Segoe UI");
+        let f_small = font(14, 600, "Segoe UI");
+        let f_hint = font(17, 400, "Segoe UI");
+        let f_icon = font(18, 400, "Segoe MDL2 Assets");
+        let f_chev = font(24, 400, "Segoe UI");
+        let f_credit = font(12, 400, "Segoe UI");
         SetBkMode(dc, TRANSPARENT as i32);
         let text = |s_: &str, mut r: RECT, col: u32, f: HFONT, fmt: u32| {
             let t = wide(s_);
@@ -2105,7 +2139,7 @@ fn paint(client_h: i32, title: String, lines: Vec<(bool, String, Tail, bool)>, s
         let rounded = |r: RECT, radius: i32, inside: u32, edge: Option<u32>| {
             let br = CreateSolidBrush(bgr(inside));
             let pen = match edge {
-                Some(c) => CreatePen(PS_SOLID, s(2), bgr(c)),
+                Some(c) => CreatePen(PS_SOLID, s(1).max(1), bgr(c)),
                 None => CreatePen(PS_NULL, 0, 0),
             };
             let (ob, op) = (SelectObject(dc, br), SelectObject(dc, pen));
@@ -2115,140 +2149,129 @@ fn paint(client_h: i32, title: String, lines: Vec<(bool, String, Tail, bool)>, s
             DeleteObject(br);
             DeleteObject(pen);
         };
-        let pad = s(20);
-        let sb = if total > win { s(4) } else { 0 };
-        text(crate::brand::NAME, rect(pad + s(1), s(2), w - s(80), band + s(2)), 0x8c2a52, f_title, DT_LEFT);
-        text(crate::brand::NAME, rect(pad, 0, w - s(80), band), 0xffffff, f_title, DT_LEFT);
-        let open_key = key_name(KEY_OPEN.load(Ordering::Relaxed));
-        let pill = rect(w - pad - s(46), (band - s(24)) / 2, w - pad, (band + s(24)) / 2);
-        rounded(pill, s(12), 0xffffff, None);
-        text(&open_key, pill, header(), f_small, DT_CENTER);
-        {
-            // Tab strip: Q / E (LB / RB on a pad) at the ends, the tabs between, scrolled so the active one shows.
-            let pad_on = crate::padmenu::active();
-            let (lk, rk) = if pad_on { ("LB", "RB") } else { ("Q", "E") };
-            let edge_w = s(30);
-            text(lk, rect(0, band, edge_w, head), DIM, f_small, DT_CENTER);
-            text(rk, rect(w - edge_w, band, w, head), DIM, f_small, DT_CENTER);
-            SelectObject(dc, f_bar);
-            let widths: Vec<i32> = TAB_NAMES
-                .iter()
-                .map(|t| {
-                    let t = wide(tr(t));
-                    let mut sz = SIZE { cx: 0, cy: 0 };
-                    GetTextExtentPoint32W(dc, t.as_ptr(), (t.len() - 1) as i32, &mut sz);
-                    sz.cx + s(18)
-                })
-                .collect();
-            let (lo, hi) = (edge_w, w - edge_w);
-            let start: i32 = widths[..cur_tab].iter().sum();
-            let end = start + widths[cur_tab];
-            let shift = (end - (hi - lo)).max(0).min(start);
-            let clip = CreateRectRgn(lo, band, hi, head);
-            SelectClipRgn(dc, clip);
-            let mut x = lo - shift;
-            for (t, name) in TAB_NAMES.iter().enumerate() {
-                let r = rect(x, band, x + widths[t], head);
-                if t == cur_tab {
-                    let b = CreateSolidBrush(bgr(accent()));
-                    FillRect(dc, &rect(r.left + s(6), head - s(3), r.right - s(6), head), b);
-                    DeleteObject(b);
-                }
-                text(tr(name), r, if t == cur_tab { INK } else { DIM }, f_bar, DT_CENTER);
-                x += widths[t];
+
+        // Left: the name, then every section; the one shown is lit, with a sunset mark.
+        let sp = s(16);
+        text(crate::brand::NAME, rect(sp, 0, side - s(60), head), C_TEXT, f_brand, DT_LEFT);
+        text(concat!("v", env!("CARGO_PKG_VERSION")), rect(side - s(70), 0, side - sp, head), C_SOFT, f_small, DT_RIGHT);
+        for (t, name) in TAB_NAMES.iter().enumerate() {
+            let y = head + s(4) + s(C_TAB) * t as i32;
+            let r = rect(s(8), y + s(2), side - s(10), y + s(C_TAB) - s(2));
+            let on = t == cur_tab;
+            if on {
+                rounded(r, s(6), C_SEL, None);
+                rounded(rect(s(8), y + s(9), s(11), y + s(C_TAB) - s(9)), s(1), C_SUNSET, None);
             }
-            SelectClipRgn(dc, std::ptr::null_mut());
-            DeleteObject(clip);
+            let ink = if on { C_TEXT } else { C_SOFT };
+            text(&TAB_ICONS[t].to_string(), rect(s(18), y, s(44), y + s(C_TAB)), ink, f_icon, DT_CENTER);
+            text(tr(*name), rect(s(52), y, side - s(14), y + s(C_TAB)), ink, f_tab, DT_LEFT);
         }
-        text(&title.to_uppercase(), rect(pad, head, w - pad - s(70), head + bar), FOOT_INK, f_bar, DT_LEFT);
-        text(&format!("{} / {}", (sel + 1).min(total), total), rect(pad, head, w - pad, head + bar), DIM, f_bar, DT_RIGHT);
-        for (i, (is_sel, _, tail, glow)) in lines.iter().enumerate() {
-            let y = head + bar + rh * i as i32;
-            if matches!(tail, Tail::Field(_)) {
+        let (lk, rk) = if crate::padmenu::active() { ("LB", "RB") } else { ("Q", "E") };
+        text(&format!("{lk}  \u{2039}  \u{203a}  {rk}"), rect(sp, panel_h - s(40), side - sp, panel_h - s(12)), C_FAINT, f_small, DT_LEFT);
+
+        // Right: back button, title and place, the rows.
+        let cl = side + s(14);
+        let cr = w - s(14);
+        let bt = (head - s(28)) / 2;
+        rounded(rect(cl, bt, cl + s(28), bt + s(28)), s(6), C_BUTTON, None);
+        text("\u{2039}", rect(cl, bt - s(2), cl + s(28), bt + s(26)), C_TEXT, f_chev, DT_CENTER);
+        text(&title.to_uppercase(), rect(cl + s(40), 0, cr - s(80), head), C_TEXT, f_title, DT_LEFT);
+        text(&format!("{} / {}", (sel + 1).min(total), total), rect(cr - s(90), 0, cr, head), C_SOFT, f_hint, DT_RIGHT);
+        for (i, (is_sel, l, tail, glow)) in lines.iter().enumerate() {
+            let y = list_top + rh * i as i32;
+            let row = rect(cl - s(4), y + s(1), cr + s(4), y + rh - s(1));
+            if let Tail::Field(typing) = tail {
+                let active = *typing || *is_sel;
+                rounded(row, rh / 2, if active { C_SEL } else { C_PILL }, active.then_some(header()));
+                let (cx, cy, rr) = (row.left + s(20), y + rh / 2 - s(1), s(6));
+                let ring = CreatePen(PS_SOLID, s(2), bgr(if active { C_TEXT } else { C_SOFT }));
+                let op = SelectObject(dc, ring);
+                let ob = SelectObject(dc, GetStockObject(NULL_BRUSH));
+                Ellipse(dc, cx - rr, cy - rr, cx + rr, cy + rr);
+                MoveToEx(dc, cx + rr * 7 / 10, cy + rr * 7 / 10, std::ptr::null_mut());
+                LineTo(dc, cx + rr * 7 / 10 + s(5), cy + rr * 7 / 10 + s(5));
+                SelectObject(dc, ob);
+                SelectObject(dc, op);
+                DeleteObject(ring);
+                let tx = row.left + s(38);
+                if *typing {
+                    text(&format!("{l}|"), rect(tx, y, row.right - s(12), y + rh), C_TEXT, f_row, DT_LEFT);
+                } else {
+                    text(tr("type to find anything, e.g. wanted"), rect(tx, y, row.right - s(56), y + rh), C_FAINT, f_hint, DT_LEFT);
+                    text("Tab", rect(row.right - s(52), y, row.right - s(14), y + rh), if active { C_TEXT } else { C_FAINT }, f_small, DT_RIGHT);
+                }
                 continue;
             }
-            let r = rect(s(8), y + s(2), w - s(8) - sb, y + rh - s(2));
-            rounded(r, s(6), if *glow { 0xfde3ec } else { ROW }, is_sel.then_some(accent()));
-            if let Tail::Slider(_, at, n) = tail {
-                let right = w - pad - sb;
-                let bx = right - s(SLIDER_VALUE) - s(8) - s(SLIDER_BAR);
-                let step = s(SLIDER_BAR) as f32 / *n as f32;
-                for j in 0..*n {
-                    let x0 = bx + (step * j as f32).round() as i32;
-                    let x1 = (bx + (step * (j + 1) as f32).round() as i32 - s(2)).max(x0 + 1);
-                    let cur = *at == Some(j);
-                    let hgt = if cur { s(14) } else { s(6) };
-                    let c = match (cur, *is_sel) {
-                        (true, true) => accent(),
-                        (true, false) => header(),
-                        _ => 0xf0d3de,
-                    };
-                    let nr = rect(x0, y + (rh - hgt) / 2, x1, y + (rh + hgt) / 2);
-                    let b = CreateSolidBrush(bgr(c));
-                    FillRect(dc, &nr, b);
-                    DeleteObject(b);
-                }
+            if *is_sel {
+                rounded(row, s(6), C_SEL, None);
+            } else if *glow {
+                rounded(row, s(6), C_PILL, None);
             }
-        }
-        for (i, (is_sel, l, tail, glow)) in lines.iter().enumerate() {
-            let y = head + bar + rh * i as i32;
-            let (fg, dim) =if *is_sel || *glow { (INK, OFF_INK) } else { (INK, DIM) };
-            let right = w - pad - sb;
+            let right = cr - s(6);
             let mut label_end = right;
             match tail {
                 Tail::Toggle(on) => {
-                    let (pw_, ph) = (s(50), s(22));
-                    let (l, t) = (right - pw_, y + (rh - ph) / 2);
-                    let (c, tc) = if *on { (0xe1f5ee, ON_INK) } else { (theme()[1], OFF_INK) };
-                    rounded(rect(l, t, l + pw_, t + ph), ph / 2, c, None);
-                    text(if *on { tr("ON") } else { tr("OFF") }, rect(l, t, l + pw_, t + ph), tc, f_small, DT_CENTER);
+                    let (tw, th) = (s(36), s(18));
+                    let (l, t) = (right - tw, y + (rh - th) / 2);
+                    rounded(rect(l, t, l + tw, t + th), th / 2, if *on { header() } else { C_TRACK }, None);
+                    let kr = th / 2 - s(3);
+                    let kx = if *on { l + tw - th / 2 } else { l + th / 2 };
+                    let br = CreateSolidBrush(bgr(if *on { C_TEXT } else { C_KNOB }));
+                    let pen = CreatePen(PS_NULL, 0, 0);
+                    let (ob, op) = (SelectObject(dc, br), SelectObject(dc, pen));
+                    Ellipse(dc, kx - kr, t + th / 2 - kr, kx + kr + 1, t + th / 2 + kr + 1);
+                    SelectObject(dc, ob);
+                    SelectObject(dc, op);
+                    DeleteObject(br);
+                    DeleteObject(pen);
                     label_end = l - s(10);
                 }
                 Tail::More(n) => {
-                    text("\u{203a}", rect(right - s(16), y - s(2), right, y + rh - s(2)), header(), f_arrow, DT_RIGHT);
+                    text("\u{203a}", rect(right - s(16), y - s(2), right, y + rh - s(2)), C_SOFT, f_chev, DT_RIGHT);
                     if let Some(n) = n {
-                        text(&n.to_string(), rect(right - s(90), y, right - s(22), y + rh), dim, f_small, DT_RIGHT);
-                    }
-                    label_end = right - s(96);
-                }
-                Tail::Field(typing) => {
-                    let active = *typing || *is_sel;
-                    let (bl, bt, br_, bb) = (s(10), y + s(4), w - s(10) - if total > win { s(4) } else { 0 }, y + rh - s(4));
-                    rounded(rect(bl, bt, br_, bb), (bb - bt) / 2, ROW, Some(if active { accent() } else { 0xe3b5c6 }));
-                    let (cx, cy, rr) = (bl + s(20), y + rh / 2 - s(2), s(6));
-                    let ring = CreatePen(PS_SOLID, s(2), bgr(if active { INK } else { DIM }));
-                    let op = SelectObject(dc, ring);
-                    let ob = SelectObject(dc, GetStockObject(NULL_BRUSH));
-                    Ellipse(dc, cx - rr, cy - rr, cx + rr, cy + rr);
-                    MoveToEx(dc, cx + rr * 7 / 10, cy + rr * 7 / 10, std::ptr::null_mut());
-                    LineTo(dc, cx + rr * 7 / 10 + s(5), cy + rr * 7 / 10 + s(5));
-                    SelectObject(dc, ob);
-                    SelectObject(dc, op);
-                    DeleteObject(ring);
-                    let tx = bl + s(38);
-                    if *typing {
-                        text(&format!("{l}|"), rect(tx, y, br_ - s(12), y + rh), INK, f_row, DT_LEFT);
+                        let t = n.to_string();
+                        let pw_ = s(14) + s(9) * t.len() as i32;
+                        let pr = rect(right - s(24) - pw_, y + (rh - s(22)) / 2, right - s(24), y + (rh + s(22)) / 2);
+                        rounded(pr, s(11), C_PILL, None);
+                        text(&t, pr, C_SOFT, f_small, DT_CENTER);
+                        label_end = pr.left - s(8);
                     } else {
-                        text(tr("type to find anything, e.g. wanted"), rect(tx, y, br_ - s(56), y + rh), DIM, f_foot, DT_LEFT);
-                        text("Tab", rect(br_ - s(52), y, br_ - s(14), y + rh), if active { accent() } else { DIM }, f_small, DT_RIGHT);
+                        label_end = right - s(24);
                     }
-                    continue;
                 }
-                Tail::Slider(v, ..) => {
+                Tail::Slider(v, at, n) => {
+                    let bx = right - s(SLIDER_VALUE) - s(8) - s(SLIDER_BAR);
+                    let step = s(SLIDER_BAR) as f32 / *n as f32;
+                    for j in 0..*n {
+                        let x0 = bx + (step * j as f32).round() as i32;
+                        let x1 = (bx + (step * (j + 1) as f32).round() as i32 - s(2)).max(x0 + 1);
+                        let cur = *at == Some(j);
+                        let hgt = if cur { s(14) } else { s(6) };
+                        fill(px, &rect(x0, y + (rh - hgt) / 2, x1, y + (rh + hgt) / 2), if cur { if *is_sel { C_SUNSET } else { header() } } else { C_TRACK });
+                    }
                     let vr = rect(right - s(SLIDER_VALUE), y, right, y + rh);
                     if *is_sel {
-                        text(&format!("\u{2039} {v} \u{203a}"), vr, INK, f_small, DT_RIGHT);
+                        text(&format!("\u{2039} {v} \u{203a}"), vr, C_TEXT, f_small, DT_RIGHT);
                     } else {
-                        text(v, vr, accent(), f_small, DT_RIGHT);
+                        text(v, vr, C_SOFT, f_small, DT_RIGHT);
                     }
-                    label_end = right - s(SLIDER_VALUE) - s(16) - s(SLIDER_BAR);
+                    label_end = bx - s(10);
                 }
-                Tail::None => {}
+                Tail::None | Tail::Field(_) => {}
             }
-            text(l, rect(pad, y, label_end, y + rh), fg, f_row, DT_LEFT);
+            text(l, rect(cl + s(8), y, label_end, y + rh), if *is_sel || *glow { C_TEXT } else { mix(C_TEXT, C_SOFT, 0.35) }, f_row, DT_LEFT);
         }
-        if hint_h > 0 {
-            text(hint, rect(pad, head + bar + list_h, w - pad, head + bar + rows_h), DIM, f_foot, DT_LEFT);
+        if total > win {
+            let mid = (cl + cr) / 2;
+            text("\u{25b2}", rect(mid - s(40), arrows_top, mid - s(4), arrows_top + s(22)), if first > 0 { C_TEXT } else { C_FAINT }, f_small, DT_CENTER);
+            text("\u{25bc}", rect(mid + s(4), arrows_top, mid + s(40), arrows_top + s(22)), if first + win < total { C_TEXT } else { C_FAINT }, f_small, DT_CENTER);
+        }
+        if !hint.is_empty() {
+            let t = wide(hint);
+            let mut r = rect(cl, hint_top, cr, hint_top + s(22) * C_HINT_LINES);
+            SelectObject(dc, f_hint);
+            SetTextColor(dc, bgr(C_HINT));
+            DrawTextW(dc, t.as_ptr(), (t.len() - 1) as i32, &mut r, DT_LEFT | DT_WORDBREAK | DT_NOPREFIX | DT_END_ELLIPSIS);
         }
         let close = key_name(KEY_OPEN.load(Ordering::Relaxed));
         let keys = match foot_keys {
@@ -2257,28 +2280,39 @@ fn paint(client_h: i32, title: String, lines: Vec<(bool, String, Tail, bool)>, s
             1 => format!("\u{2191}\u{2193} {}   \u{2192} {}   \u{2190} {}   Tab {}   {close} {}", tr("Move"), tr("Select"), tr("Back"), tr("Search"), tr("Close")),
             _ => format!("{}   \u{2191}\u{2193} {}   Enter {}   Esc {}", tr("Type to search"), tr("Move"), tr("Run"), tr("Cancel")),
         };
-        let ft = head + bar + rows_h;
-        text(&crate::perf::status(), rect(pad, ft + s(4), w - pad, ft + s(26)), FOOT_INK, f_small, DT_LEFT);
-        text(&keys, rect(0, ft + s(24), w, panel_h - s(2)), FOOT_INK, f_foot, DT_CENTER);
+        text(&crate::perf::status(), rect(cl, foot_top, cr, foot_top + s(18)), C_FAINT, f_small, DT_LEFT);
+        text(&keys, rect(cl, foot_top + s(18), cr, foot_top + s(38)), C_FAINT, f_small, DT_LEFT);
+        // The credits the licence asks for, always on screen.
+        text(&format!("{} \u{00b7} look after CptnTrainer by CptnMath", crate::brand::CREDIT), rect(cl, foot_top + s(40), cr, foot_top + s(58)), C_FAINT, f_credit, DT_LEFT);
         if let Some(t) = &toast {
-            text(t, rect(pad, panel_h + gap, w - pad, hh), INK, f_row, DT_LEFT);
+            text(t, rect(s(20), panel_h + gap, w - s(20), hh), C_TEXT, f_row, DT_LEFT);
         }
         GdiFlush();
-        for f in [f_title, f_bar, f_row, f_small, f_foot, f_arrow] {
+        for f in [f_brand, f_title, f_row, f_tab, f_small, f_hint, f_icon, f_chev, f_credit] {
             DeleteObject(f);
         }
 
-        let mut a_map = vec![0u8; (w * hh) as usize];
-        for (r, a) in &alpha {
-            for y in r.top.max(0)..r.bottom.min(hh) {
-                for x in r.left.max(0)..r.right.min(w) {
-                    a_map[(y * w + x) as usize] = *a;
-                }
+        // Alpha: the panel with rounded corners, the toast under it; the rest clear.
+        let corner = |x: i32, y: i32, l: i32, t: i32, r: i32, b: i32, rad: i32| -> bool {
+            let cx = if x < l + rad { l + rad } else if x >= r - rad { r - rad - 1 } else { return true };
+            let cy = if y < t + rad { t + rad } else if y >= b - rad { b - rad - 1 } else { return true };
+            let (dx, dy) = (x - cx, y - cy);
+            dx * dx + dy * dy <= rad * rad
+        };
+        let rad = s(12);
+        for y in 0..hh {
+            for x in 0..w {
+                let a: u32 = if y < panel_h {
+                    if corner(x, y, 0, 0, w, panel_h, rad) { 250 } else { 0 }
+                } else if toast.is_some() && y >= panel_h + gap {
+                    if corner(x, y, 0, panel_h + gap, w, hh, s(8)) { 245 } else { 0 }
+                } else {
+                    0
+                };
+                let p = &mut px[(y * w + x) as usize];
+                let m = |sh: u32| (((*p >> sh) & 0xff) * a / 255) << sh;
+                *p = (a << 24) | m(16) | m(8) | m(0);
             }
-        }
-        for (p, &a) in px.iter_mut().zip(&a_map) {
-            let m = |sh: u32| (((*p >> sh) & 0xff) * a as u32 / 255) << sh;
-            *p = ((a as u32) << 24) | m(16) | m(8) | m(0);
         }
 
         let out = px.to_vec();
@@ -2760,21 +2794,24 @@ mod tests {
     }
 
     #[test]
-    fn palette_is_vice() {
-        let (w, px, lines) = {
+    fn two_pane_plum_look() {
+        let (w, px) = {
             let mut m = MENU.lock().unwrap();
             go_to(&mut m, Some(1), Row::Action(26));
-            let n = m.rows.len().min(ROWS) as i32;
             let v = view(&m);
             drop(m);
             let (w, _, px) = render_view(v, 1080).unwrap();
-            (w, px, n)
+            (w, px)
         };
         let at = |x: i32, y: i32| px[(y * w + x) as usize];
-        assert_eq!(at(w / 2, 10), 0xff00_0000 | header(), "pink header");
-        let y = HEAD + TABS + BAR + ROW_H * (lines - 1) + ROW_H / 2;
-        assert_eq!(at(14, y), 0xffff_ffff, "white row");
-        assert_eq!(at(3, y), 0xff00_0000 | theme()[1], "light panel beside the rows");
+        // The panel is drawn at 250 of 255 opacity, colours premultiplied.
+        let panel = |c: u32| {
+            let m = |sh: u32| (((c >> sh) & 0xff) * 250 / 255) << sh;
+            (250u32 << 24) | m(16) | m(8) | m(0)
+        };
+        assert_eq!(at(3, 100), panel(C_OUTER), "dark sections column on the left");
+        assert_eq!(at(w - 3, 100), panel(C_PANE), "plum rows pane on the right");
+        assert_eq!(at(0, 0), 0, "rounded corner is clear");
     }
 
     #[test]
@@ -2873,10 +2910,11 @@ mod tests {
 
     #[test]
     fn menu_look_steps_round_and_paints() {
-        assert_eq!(THEMES[0].1, [HEADER, PANEL, FOOT, TEAL], "Pink is the original look");
+        assert_eq!(THEMES[1].1, [HEADER, PANEL, FOOT, TEAL], "Pink is still there");
+        assert_eq!(THEMES[0].0, "Plum", "Plum is the default look");
         assert_eq!(SIZES[SIZE.load(Ordering::Relaxed)].1, 1.0, "Normal size by default");
         assert_eq!(step_look(MENU_COLOUR, false), "Menu colour: Grey");
-        assert_eq!(step_look(MENU_COLOUR, true), "Menu colour: Pink");
+        assert_eq!(step_look(MENU_COLOUR, true), "Menu colour: Plum");
         assert_eq!(step_look(MENU_SIZE, true), "Menu size: Large");
         assert!(slider(MENU_SIZE) == Some((Some(2), SIZES.len())));
         assert_eq!(slide_back_look(), "Menu size: Normal");
