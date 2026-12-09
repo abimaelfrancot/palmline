@@ -8,8 +8,11 @@ use std::sync::Mutex;
 
 pub const MAX_FAVS: usize = 24;
 pub const BIND_KEYS: usize = 9;
+pub const MAX_CARS: usize = 24;
 
 pub static FAVS: Mutex<Vec<usize>> = Mutex::new(Vec::new());
+/// Favourite cars, by model key (F on a car in the vehicle list).
+pub static CARS: Mutex<Vec<u64>> = Mutex::new(Vec::new());
 /// Ctrl + 1..9: the row each runs.
 pub static BINDS: Mutex<[Option<usize>; BIND_KEYS]> = Mutex::new([None; BIND_KEYS]);
 
@@ -23,6 +26,19 @@ pub fn flip(list: &mut Vec<usize>, id: usize) -> bool {
         list.remove(0);
     }
     list.push(id);
+    true
+}
+
+/// Adds a car to the favourite cars or takes it off; true when it is a favourite now.
+pub fn flip_car(list: &mut Vec<u64>, hash: u64) -> bool {
+    if let Some(k) = list.iter().position(|&x| x == hash) {
+        list.remove(k);
+        return false;
+    }
+    if list.len() >= MAX_CARS {
+        list.remove(0);
+    }
+    list.push(hash);
     true
 }
 
@@ -46,7 +62,8 @@ pub fn key_of(id: usize) -> Option<usize> {
 pub fn to_settings() -> String {
     let favs: Vec<String> = FAVS.lock().unwrap().iter().map(|v| v.to_string()).collect();
     let binds: Vec<String> = BINDS.lock().unwrap().iter().map(|b| b.map_or("-".into(), |v| v.to_string())).collect();
-    format!("favs={}\nbinds={}\n", favs.join(","), binds.join(","))
+    let cars: Vec<String> = CARS.lock().unwrap().iter().map(|v| format!("{v:x}")).collect();
+    format!("favs={}\nbinds={}\ncarfavs={}\n", favs.join(","), binds.join(","), cars.join(","))
 }
 
 /// Restores from settings; `valid` says which rows still exist.
@@ -58,6 +75,7 @@ pub fn from_settings(get: &dyn Fn(&str) -> Option<String>, valid: &dyn Fn(usize)
         binds[k] = v.trim().parse().ok().filter(|&v| valid(v));
     }
     *BINDS.lock().unwrap() = binds;
+    *CARS.lock().unwrap() = get("carfavs").unwrap_or_default().split(',').filter_map(|v| u64::from_str_radix(v.trim(), 16).ok()).take(MAX_CARS).collect();
 }
 
 #[cfg(test)]
@@ -79,6 +97,24 @@ mod tests {
     }
 
     #[test]
+    fn favourite_cars_flip_and_round_trip() {
+        let mut l = vec![];
+        assert!(flip_car(&mut l, 0xabc));
+        assert!(flip_car(&mut l, 0x1));
+        assert!(!flip_car(&mut l, 0xabc));
+        assert_eq!(l, [1]);
+        *CARS.lock().unwrap() = vec![0xa10b_b1f7_eda7_d841, 7];
+        let text = to_settings();
+        assert!(text.ends_with("carfavs=a10bb1f7eda7d841,7\n"));
+        *CARS.lock().unwrap() = vec![];
+        let get = |k: &str| text.lines().find_map(|l| l.strip_prefix(k)?.strip_prefix('=')).map(str::to_string);
+        from_settings(&get, &|_| true);
+        assert_eq!(*CARS.lock().unwrap(), [0xa10b_b1f7_eda7_d841, 7]);
+        from_settings(&|_| None, &|_| true);
+        assert!(CARS.lock().unwrap().is_empty());
+    }
+
+    #[test]
     fn a_key_runs_one_row_and_a_row_has_one_key() {
         let mut b = [None; BIND_KEYS];
         assert!(bind(&mut b, 0, 300));
@@ -95,7 +131,7 @@ mod tests {
         *FAVS.lock().unwrap() = vec![26, 999, 300];
         *BINDS.lock().unwrap() = [Some(300), None, Some(999), None, None, None, None, None, None];
         let text = to_settings();
-        assert_eq!(text, "favs=26,999,300\nbinds=300,-,999,-,-,-,-,-,-\n");
+        assert_eq!(text, "favs=26,999,300\nbinds=300,-,999,-,-,-,-,-,-\ncarfavs=\n");
         let get = |k: &str| text.lines().find_map(|l| l.strip_prefix(k)?.strip_prefix('=')).map(str::to_string);
         from_settings(&get, &|v| v != 999);
         assert_eq!(*FAVS.lock().unwrap(), [26, 300]);

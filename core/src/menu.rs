@@ -152,6 +152,8 @@ enum Row {
     Search,
     Slot(usize),
     Saved(usize),
+    /// A favourite car: its place in `favs::CARS`.
+    FavCar(usize),
 }
 
 const SYNONYMS: [(&str, &[&str]); 20] = [
@@ -540,7 +542,7 @@ fn rebuild(m: &mut Menu) {
     }
     let Some(kind) = m.at else {
         m.rows = match m.section {
-            Some(FAVORITES) => crate::favs::FAVS.lock().unwrap().iter().map(|&i| item_row(i)).collect(),
+            Some(FAVORITES) => crate::favs::FAVS.lock().unwrap().iter().map(|&i| item_row(i)).chain((0..crate::favs::CARS.lock().unwrap().len()).map(Row::FavCar)).collect(),
             Some(k) => {
                 let h = *HERE.lock().unwrap();
                 SECTIONS[k].2.iter().filter(|&&i| applies(i, &h)).map(|&i| item_row(i)).collect()
@@ -591,6 +593,10 @@ fn row_label(m: &Menu, r: &Row) -> String {
         Row::Search => tr("Search").into(),
         Row::Slot(k) => crate::positions::label(*k),
         Row::Saved(k) => crate::people::saved_label(*k),
+        Row::FavCar(k) => {
+            let hash = crate::favs::CARS.lock().unwrap().get(*k).copied().unwrap_or(0);
+            m.cats[Kind::Vehicle as usize].iter().find(|e| e.hash == hash).map_or_else(|| format!("{hash:016x}"), |e| e.name.clone())
+        }
         Row::Car(k) => m.cars.as_ref().and_then(|c| c.1.get(*k)).map_or(String::new(), |c| c.1.clone()),
         Row::Pick(w, k) => {
             let h = *HERE.lock().unwrap();
@@ -1349,6 +1355,19 @@ fn mark_row(id: usize, k: Key) -> String {
     }
 }
 
+/// The car a row stands for (a car in the vehicle list, or a favourite car): its model key and name.
+fn car_row(m: &Menu, i: usize) -> Option<(u64, String)> {
+    let cars = &m.cats[Kind::Vehicle as usize];
+    match m.rows.get(i)? {
+        Row::Leaf(e) if m.at == Some(Kind::Vehicle) => cars.get(*e).map(|e| (e.hash, e.name.clone())),
+        Row::FavCar(k) => {
+            let hash = crate::favs::CARS.lock().unwrap().get(*k).copied()?;
+            Some((hash, cars.iter().find(|e| e.hash == hash).map_or_else(|| format!("{hash:016x}"), |e| e.name.clone())))
+        }
+        _ => None,
+    }
+}
+
 /// A row's English name from its item number.
 fn row_name(i: usize) -> &'static str {
     match i {
@@ -1457,7 +1476,17 @@ pub fn tick(g: &Game) {
             if edge[2] { m.sel[level] = (m.sel[level] + 1) % n }
             if let Some(Key::Jump(d)) = press { m.sel[level] = jump(m.sel[level], n, d) }
             if press == Some(Key::Tab) { start_search(&mut m) }
-            if let Some(k @ (Key::Fav | Key::Bind(_))) = press
+            if press == Some(Key::Fav)
+                && let Some((hash, name)) = car_row(&m, m.sel[level])
+            {
+                let on = crate::favs::flip_car(&mut crate::favs::CARS.lock().unwrap(), hash);
+                m.status = format!("{name}: {}", if on { tr("added to Favorites") } else { tr("taken off Favorites") });
+                if m.section == Some(FAVORITES) {
+                    rebuild(&mut m);
+                    let n = m.rows.len();
+                    m.sel[level] = m.sel[level].min(n.saturating_sub(1));
+                }
+            } else if let Some(k @ (Key::Fav | Key::Bind(_))) = press
                 && let Some(id) = m.rows.get(m.sel[level]).and_then(item_id)
             {
                 m.status = mark_row(id, k);
@@ -1674,6 +1703,16 @@ fn activate(g: &Game, m: &mut Menu, row: Row, right: bool) -> Option<Box<dyn FnO
             m.sel.push(0);
             rebuild(m);
         }
+        Row::FavCar(k) => {
+            let hash = crate::favs::CARS.lock().unwrap().get(k).copied().unwrap_or(0);
+            match m.cats[Kind::Vehicle as usize].iter().find(|e| e.hash == hash) {
+                Some(e) => {
+                    let (name, size, g) = (e.name.clone(), e.size, *g);
+                    job = Some(Box::new(move || spawn_entry(&g, Kind::Vehicle, &name, hash, size)));
+                }
+                None => m.status = "this car is not in the vehicle list".into(),
+            }
+        }
         Row::Saved(k) => {
             let g = *g;
             job = Some(Box::new(move || crate::people::saved_activate(&g, k, right)));
@@ -1842,6 +1881,7 @@ fn help_en(m: &Menu, r: &Row) -> &'static str {
         },
         Row::Search => "Enter, or Tab on any page: type to find any row",
         Row::Slot(_) => "Enter: go there (empty: save here); Right: save here over it (your car comes along)",
+        Row::FavCar(_) => "Enter: spawn this car (no tracker, no alarm); F: take it off Favorites",
         Row::Saved(_) => "Enter: spawn this person 3 m ahead (empty: save the closest); Right: save the closest over it",
         Row::Pick(_, 0) => "The game decides again: what it had is put back",
         Row::Pick(..) => "Forced now and put back whenever it drifts (saved)",
