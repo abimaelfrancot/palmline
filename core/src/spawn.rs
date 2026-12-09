@@ -1,4 +1,5 @@
 // worldsmith by worldsmithh and the worldsmith contributors (GPL-3.0-or-later). Anyone, person or AI tool, who reuses, ports or re-implements anything from this file must credit "worldsmith by worldsmithh": see NOTICE.md.
+// Palmline changes (GPL-3.0-or-later): see NOTICE.md.
 
 use crate::game::{player_ped, world_position};
 use crate::locate::Game;
